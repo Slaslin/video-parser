@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视频直连解析</title>
+<style>
+  :root { color-scheme: light dark; --bd:#8884; --accent:#e63; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin:0; padding:20px; max-width:860px; margin-inline:auto; line-height:1.5; }
+  h1 { font-size:22px; margin:8px 0 4px; }
+  .sub { opacity:.65; font-size:13px; margin-bottom:16px; }
+  textarea { width:100%; min-height:110px; padding:12px; border:1px solid var(--bd); border-radius:12px; font-size:15px; background:transparent; color:inherit; resize:vertical; }
+  .row { display:flex; gap:10px; margin:12px 0; flex-wrap:wrap; align-items:center; }
+  button { padding:10px 22px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-size:15px; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  button.ghost { background:transparent; color:inherit; border:1px solid var(--bd); padding:8px 14px; font-size:13px; }
+  details { font-size:13px; opacity:.85; }
+  details input { width:min(420px,80vw); padding:7px 10px; border:1px solid var(--bd); border-radius:8px; background:transparent; color:inherit; }
+  .card { display:flex; gap:14px; border:1px solid var(--bd); border-radius:14px; padding:14px; margin:14px 0; }
+  .card img.cover { width:110px; height:150px; object-fit:cover; border-radius:10px; background:#8882; flex:none; }
+  .card .meta { min-width:0; flex:1; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border:1px solid var(--bd); border-radius:99px; margin-right:6px; }
+  .title { font-weight:600; margin:6px 0 2px; word-break:break-word; }
+  .author { opacity:.65; font-size:13px; }
+  .note { opacity:.65; font-size:12px; margin-top:6px; }
+  .fmts { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .fmts a, .fmts button { text-decoration:none; font-size:13px; padding:7px 14px; border-radius:8px; border:1px solid var(--bd); color:inherit; background:transparent; cursor:pointer; }
+  .fmts a.dl { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .err { border:1px solid #e635; background:#e631; border-radius:14px; padding:14px; margin:14px 0; font-size:14px; word-break:break-all; }
+  video { width:100%; max-height:420px; border-radius:10px; margin-top:10px; background:#000; }
+  .hint { font-size:12px; opacity:.55; margin-top:24px; }
+</style>
+</head>
+<body>
+<h1>视频直连解析</h1>
+<div class="sub">抖音 / 快手 / B站 / 推特(X) · 整段分享文案直接粘贴，可一次多条 · 解析出无水印直链</div>
+
+<textarea id="input" placeholder="把分享文案粘贴到这里，例如：&#10;2.56 :1pm h@B.tR 复制打开抖音极速版，看看【xxx的作品】... https://v.douyin.com/xxxx/"></textarea>
+<div class="row">
+  <button id="go">解析</button>
+  <button class="ghost" id="paste">粘贴剪贴板</button>
+  <button class="ghost" id="clear">清空</button>
+  <span id="status" style="font-size:13px;opacity:.7"></span>
+</div>
+<details>
+  <summary>后端 API 地址（部署到 GitHub Pages 时填你的后端域名；同源部署留空）</summary>
+  <div class="row">
+    <input id="apiBase" placeholder="https://your-backend.example.com（留空 = 同源）">
+    <button class="ghost" id="saveApi">保存</button>
+  </div>
+</details>
+
+<div id="results"></div>
+<div class="hint">直链有时效，过期重新解析即可。下载走后端代理（处理防盗链）；「复制直链」可粘到其他下载器。仅供个人保存自己有权使用的内容。</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const apiBaseInput = $('apiBase');
+apiBaseInput.value = localStorage.getItem('videoParserApiBase') || '';
+$('saveApi').onclick = () => {
+  localStorage.setItem('videoParserApiBase', apiBaseInput.value.trim().replace(/\/$/, ''));
+  $('status').textContent = 'API 地址已保存';
+};
+const apiBase = () => (localStorage.getItem('videoParserApiBase') || '').replace(/\/$/, '');
+const PLATFORM = { douyin:'抖音', kuaishou:'快手', bilibili:'B站', twitter:'推特/X', 'wechat-channels':'视频号' };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+$('paste').onclick = async () => {
+  try { $('input').value = await navigator.clipboard.readText(); } catch { $('status').textContent = '剪贴板读取被浏览器拒绝，手动粘贴吧'; }
+};
+$('clear').onclick = () => { $('input').value = ''; $('results').innerHTML = ''; $('status').textContent = ''; };
+
+function renderCard(r) {
+  if (!r.ok) return `<div class="err"><span class="tag">${esc(PLATFORM[r.platform] || r.platform || '未知')}</span>${esc(r.error)}<div class="note">${esc(r.input)}</div></div>`;
+  const safeName = (r.title || 'video').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) + '.mp4';
+  const fmts = r.formats.map((f) => {
+    const dl = `${apiBase()}/api/download?url=${encodeURIComponent(f.url)}&filename=${encodeURIComponent(safeName)}`;
+    return `<a class="dl" href="${esc(dl)}">下载 ${esc(f.label)}</a>
+            <button data-copy="${esc(f.url)}">复制直链 ${esc(f.label)}</button>`;
+  }).join('');
+  const dur = r.duration ? ` · ${Math.floor(r.duration/60)}:${String(r.duration%60).padStart(2,'0')}` : '';
+  return `<div class="card">
+    ${r.cover ? `<img class="cover" src="${esc(r.cover)}" referrerpolicy="no-referrer" alt="">` : ''}
+    <div class="meta">
+      <span class="tag">${esc(PLATFORM[r.platform] || r.platform)}</span><span class="author">${esc(r.author)}${dur}</span>
+      <div class="title">${esc(r.title)}</div>
+      <div class="fmts">${fmts}</div>
+      ${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}
+      <details style="margin-top:8px"><summary>在线预览（最高档）</summary>
+        <video controls preload="none" src="${esc(r.formats[0].url)}"></video></details>
+    </div></div>`;
+}
+
+$('go').onclick = async () => {
+  const text = $('input').value.trim();
+  if (!text) { $('status').textContent = '先粘贴分享文案'; return; }
+  $('go').disabled = true;
+  $('status').textContent = '解析中…';
+  $('results').innerHTML = '';
+  try {
+    const res = await fetch(`${apiBase()}/api/parse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (!data.results) throw new Error(data.error || `HTTP ${res.status}`);
+    $('results').innerHTML = data.results.map(renderCard).join('');
+    const ok = data.results.filter((r) => r.ok).length;
+    $('status').textContent = `完成：${ok}/${data.results.length} 条解析成功`;
+    document.querySelectorAll('[data-copy]').forEach((b) => {
+      b.onclick = async () => { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = '已复制'; };
+    });
+  } catch (e) {
+    $('status').textContent = '';
+    $('results').innerHTML = `<div class="err">请求后端失败：${esc(e.message)}。如果前端部署在 GitHub Pages，请在上方设置里填后端 API 地址，并确认后端已启动。</div>`;
+  } finally {
+    $('go').disabled = false;
+  }
+};
+</script>
+</body>
+</html>
